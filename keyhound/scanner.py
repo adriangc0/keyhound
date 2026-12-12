@@ -5,11 +5,14 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from .entropy import CANDIDATE_RE as ENTROPY_CANDIDATE_RE
 from .entropy import find_high_entropy_strings, shannon_entropy
 from .rules import RULES, Rule, Severity, is_placeholder
 
@@ -83,29 +86,75 @@ class Scanner:
         disabled_rules: Iterable[str] = (),
     ) -> None:
         disabled = set(disabled_rules)
-        self.rules = [r for r in (rules if rules is not None else RULES) if r.id not in disabled]
-        self.allow_patterns = list(allow_patterns)
-        self.entropy_disabled = "high-entropy-string" in disabled
-        self.use_entropy = use_entropy
         self.min_severity = min_severity
+        # Filter once: rules below the minimum severity are never evaluated.
+        self.rules = [r for r in (rules if rules is not None else RULES)
+                      if r.id not in disabled and r.severity.rank >= min_severity.rank]
+        self.allow_patterns = list(allow_patterns)
+        self.use_entropy = (use_entropy and "high-entropy-string" not in disabled
+                            and Severity.LOW.rank >= min_severity.rank)
         self.ignore_globs = list(DEFAULT_EXCLUDED_GLOBS) + list(ignore_globs)
+        # Whole-text versions of every rule, used as a prefilter (see scan_text).
+        self._prefilters = [_prefilter(r) for r in self.rules]
 
     # ------------------------------------------------------------------ text
     def scan_text(self, text: str, path: str = "<stdin>") -> list[Finding]:
+        """Scan a whole file.
+
+        Running 28 regexes on every line is slow in Python. Instead each rule
+        first runs once over the whole text (MULTILINE): a line can only match
+        a rule if the whole-text search hits that line, so the exact per-line
+        check is then run only on those candidate lines, with only the rules
+        that hit them. Results are identical to a naive line-by-line scan.
+        """
+        text = text.replace("\r\n", "\n")
+        lines = text.split("\n")
+        starts = [0]
+        for line in lines[:-1]:
+            starts.append(starts[-1] + len(line) + 1)
+
+        candidates: dict[int, list[int]] = {}
+
+        def mark(idx: int, start: int, end: int) -> None:
+            first = bisect_right(starts, start) - 1
+            last = bisect_right(starts, max(start, end - 1)) - 1
+            for ln in range(first, last + 1):
+                rules = candidates.setdefault(ln, [])
+                if not rules or rules[-1] != idx:
+                    rules.append(idx)
+
+        # str.lower() can change the length of some Unicode strings; offsets
+        # are only reusable when it does not.
+        lower = text.lower()
+        lower_ok = len(lower) == len(text)
+        for idx, (rule, pre) in enumerate(zip(self.rules, self._prefilters)):
+            if rule.keywords and lower_ok:
+                for kw in rule.keywords:          # plain substring search, in C
+                    pos = lower.find(kw)
+                    while pos != -1:
+                        mark(idx, pos, pos + len(kw))
+                        pos = lower.find(kw, pos + 1)
+            else:
+                for m in pre.finditer(text):
+                    mark(idx, m.start(), m.end())
+        if self.use_entropy:
+            for m in ENTROPY_CANDIDATE_RE.finditer(text):
+                candidates.setdefault(bisect_right(starts, m.start()) - 1, [])
+
         findings: list[Finding] = []
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            findings.extend(self.scan_line(line, path, lineno))
+        for ln in sorted(candidates):
+            rules = [self.rules[i] for i in candidates[ln]]
+            findings.extend(self.scan_line(lines[ln], path, ln + 1, rules))
         return findings
 
-    def scan_line(self, line: str, path: str, lineno: int) -> list[Finding]:
+    def scan_line(self, line: str, path: str, lineno: int,
+                  rules: list[Rule] | None = None) -> list[Finding]:
         if INLINE_IGNORE in line:
             return []
         findings: list[Finding] = []
         covered: list[tuple[int, int]] = []
 
-        for rule in self.rules:
-            if rule.severity.rank < self.min_severity.rank:
-                continue
+        for rule in (self.rules if rules is None else rules):
             for match in rule.pattern.finditer(line):
                 group = "secret" if "secret" in rule.pattern.groupindex else 0
                 secret = match.group(group)
@@ -134,7 +183,7 @@ class Scanner:
                     )
                 )
 
-        if self.use_entropy and not self.entropy_disabled and Severity.LOW.rank >= self.min_severity.rank:
+        if self.use_entropy:
             for value, column, entropy in find_high_entropy_strings(line):
                 start = column - 1
                 if any(s <= start < e for s, e in covered) or is_placeholder(value) or self._allowed(value):
@@ -185,14 +234,52 @@ class Scanner:
         text = raw.decode("utf-8", errors="replace")
         return self.scan_text(text, display_path or str(path))
 
-    def scan_path(self, root: Path) -> list[Finding]:
+    def scan_path(self, root: Path, jobs: int = 1) -> list[Finding]:
+        """Scan a directory. ``jobs`` > 1 uses that many processes; 0 = automatic.
+
+        Regex matching is CPU-bound, so threads would not help (GIL): files are
+        split into chunks and scanned by a process pool. Results keep the same
+        order as a sequential scan.
+        """
         root = Path(root)
         base = root.resolve() if root.is_dir() else root.resolve().parent
-        findings: list[Finding] = []
-        for file in self.iter_files(root):
-            rel = file.relative_to(base).as_posix()
-            findings.extend(self.scan_file(file, rel))
-        return findings
+        files = [(f, f.relative_to(base).as_posix()) for f in self.iter_files(root)]
+        if jobs == 0:
+            jobs = min(os.cpu_count() or 1, 8) if len(files) >= PARALLEL_MIN_FILES else 1
+        if jobs <= 1 or len(files) < 2:
+            findings: list[Finding] = []
+            for file, rel in files:
+                findings.extend(self.scan_file(file, rel))
+            return findings
+
+        chunk = max(1, len(files) // (jobs * 4))
+        batches = [files[i:i + chunk] for i in range(0, len(files), chunk)]
+        with ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(self,)) as pool:
+            return [f for batch in pool.map(_scan_batch, batches) for f in batch]
+
+
+def _prefilter(rule: Rule) -> re.Pattern[str]:
+    """Cheap whole-text pattern that matches every line the rule could match."""
+    if rule.keywords:
+        return re.compile("|".join(re.escape(k) for k in rule.keywords), re.IGNORECASE)
+    return re.compile(rule.pattern.pattern, rule.pattern.flags | re.MULTILINE)
+
+
+# ------------------------------------------------------------ process pool
+PARALLEL_MIN_FILES = 500   # below this, starting processes costs more than it saves
+_worker_scanner: Scanner | None = None
+
+
+def _init_worker(scanner: Scanner) -> None:
+    global _worker_scanner
+    _worker_scanner = scanner
+
+
+def _scan_batch(batch: list[tuple[Path, str]]) -> list[Finding]:
+    out: list[Finding] = []
+    for file, rel in batch:
+        out.extend(_worker_scanner.scan_file(file, rel))
+    return out
 
 
 def _read_ignore_file(path: Path) -> list[str]:

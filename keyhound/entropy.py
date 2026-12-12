@@ -15,7 +15,7 @@ BASE64_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 HEX_CHARS = set("0123456789abcdefABCDEF")
 
 # Quoted string literals of 20+ characters without whitespace.
-_CANDIDATE_RE = re.compile(r"""['"`](?P<value>[A-Za-z0-9+/=_\-]{20,})['"`]""")
+CANDIDATE_RE = re.compile(r"""['"`](?P<value>[A-Za-z0-9+/=_\-]{20,})['"`]""")
 
 # Thresholds (bits per character) tuned to keep false positives low.
 BASE64_THRESHOLD = 4.5
@@ -59,7 +59,7 @@ def _looks_like_identifier(value: str) -> bool:
 def find_high_entropy_strings(line: str) -> list[tuple[str, int, float]]:
     """Return ``(value, column, entropy)`` for suspicious literals in ``line``."""
     results: list[tuple[str, int, float]] = []
-    for match in _CANDIDATE_RE.finditer(line):
+    for match in CANDIDATE_RE.finditer(line):
         value = match.group("value")
         if _looks_like_identifier(value):
             continue

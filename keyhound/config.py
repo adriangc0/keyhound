@@ -92,6 +92,7 @@ def parse_settings(data: dict) -> Settings:
             severity=_severity(raw.get("severity", "high"), where),
             description=raw.get("description", raw["name"]),
             min_entropy=float(raw.get("min_entropy", 0.0)),
+            keywords=tuple(k.lower() for k in raw.get("keywords", [])),
         ))
     bad = set(settings.disable) - known_ids
     if bad:

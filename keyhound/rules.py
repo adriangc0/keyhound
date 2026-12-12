@@ -20,7 +20,10 @@ class Severity(str, Enum):
 
     @property
     def rank(self) -> int:
-        return {"critical": 4, "high": 3, "medium": 2, "low": 1}[self.value]
+        return _RANKS[self.value]
+
+
+_RANKS = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,10 @@ class Rule:
     # Minimum Shannon entropy the secret must have to be reported. Used by
     # generic rules to discard obvious placeholders such as "changeme".
     min_entropy: float = 0.0
+    # Literals (case-insensitive) that EVERY match must contain. The scanner
+    # looks for these cheaply and only runs the full regex on lines that
+    # contain one. Empty = the regex itself is used as the prefilter.
+    keywords: tuple[str, ...] = ()
 
 
 def _r(pattern: str, flags: int = 0) -> re.Pattern[str]:
@@ -52,6 +59,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b"),
         severity=Severity.CRITICAL,
         description="Identificador de clave de acceso de AWS.",
+        keywords=('akia', 'asia', 'abia', 'acca'),
     ),
     Rule(
         id="aws-secret-access-key",
@@ -63,6 +71,7 @@ RULES: list[Rule] = [
         severity=Severity.CRITICAL,
         description="Clave secreta de AWS asignada a una variable.",
         min_entropy=3.5,
+        keywords=('aws',),
     ),
     Rule(
         id="github-token",
@@ -70,6 +79,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>gh[pousr]_[A-Za-z0-9]{36,255})\b"),
         severity=Severity.CRITICAL,
         description="Token personal, OAuth o de aplicación de GitHub.",
+        keywords=('ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_'),
     ),
     Rule(
         id="github-fine-grained-pat",
@@ -77,6 +87,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>github_pat_[A-Za-z0-9_]{82})\b"),
         severity=Severity.CRITICAL,
         description="Token de acceso personal 'fine-grained' de GitHub.",
+        keywords=('github_pat_',),
     ),
     Rule(
         id="gitlab-token",
@@ -84,6 +95,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>glpat-[A-Za-z0-9_\-]{20,})\b"),
         severity=Severity.CRITICAL,
         description="Token de acceso personal de GitLab.",
+        keywords=('glpat-',),
     ),
     Rule(
         id="slack-token",
@@ -91,6 +103,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>xox[abposr]-[A-Za-z0-9-]{10,})\b"),
         severity=Severity.HIGH,
         description="Token de bot o de usuario de Slack.",
+        keywords=('xox',),
     ),
     Rule(
         id="slack-webhook",
@@ -100,6 +113,7 @@ RULES: list[Rule] = [
         ),
         severity=Severity.HIGH,
         description="URL de webhook entrante de Slack.",
+        keywords=('hooks.slack.com',),
     ),
     Rule(
         id="stripe-secret-key",
@@ -107,6 +121,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>(?:sk|rk)_live_[A-Za-z0-9]{20,})\b"),
         severity=Severity.CRITICAL,
         description="Clave secreta de Stripe en modo producción.",
+        keywords=('_live_',),
     ),
     Rule(
         id="google-api-key",
@@ -114,6 +129,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>AIza[0-9A-Za-z_\-]{35})(?![0-9A-Za-z_\-])"),
         severity=Severity.HIGH,
         description="Clave de API de Google Cloud / Firebase.",
+        keywords=('aiza',),
     ),
     Rule(
         id="openai-api-key",
@@ -121,6 +137,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>sk-(?:proj-)?[A-Za-z0-9_\-]{20,}T3BlbkFJ[A-Za-z0-9_\-]{20,})\b"),
         severity=Severity.CRITICAL,
         description="Clave de API de OpenAI.",
+        keywords=('t3blbkfj',),
     ),
     Rule(
         id="anthropic-api-key",
@@ -128,6 +145,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_\-]{80,})"),
         severity=Severity.CRITICAL,
         description="Clave de API de Anthropic.",
+        keywords=('sk-ant-',),
     ),
     Rule(
         id="private-key",
@@ -137,6 +155,7 @@ RULES: list[Rule] = [
         ),
         severity=Severity.CRITICAL,
         description="Cabecera de una clave privada (RSA, EC, OpenSSH, PGP...).",
+        keywords=('private key',),
     ),
     Rule(
         id="jwt",
@@ -146,6 +165,7 @@ RULES: list[Rule] = [
         ),
         severity=Severity.MEDIUM,
         description="JWT; puede contener datos de sesión o credenciales.",
+        keywords=('eyj',),
     ),
     Rule(
         id="npm-token",
@@ -153,6 +173,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>npm_[A-Za-z0-9]{36})\b"),
         severity=Severity.CRITICAL,
         description="Token de publicación de npm (riesgo de ataque a la cadena de suministro).",
+        keywords=('npm_',),
     ),
     Rule(
         id="pypi-token",
@@ -160,6 +181,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,})"),
         severity=Severity.CRITICAL,
         description="Token de subida de paquetes a PyPI.",
+        keywords=('pypi-',),
     ),
     Rule(
         id="sendgrid-api-key",
@@ -167,6 +189,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43})(?![A-Za-z0-9_\-])"),
         severity=Severity.HIGH,
         description="Clave de API de SendGrid (envío de correo, útil para phishing).",
+        keywords=('sg.',),
     ),
     Rule(
         id="twilio-api-key",
@@ -181,6 +204,7 @@ RULES: list[Rule] = [
         pattern=_r(r"(?P<secret>https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]{60,})"),
         severity=Severity.MEDIUM,
         description="URL de webhook de Discord.",
+        keywords=('/api/webhooks/',),
     ),
     Rule(
         id="telegram-bot-token",
@@ -188,6 +212,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>\d{8,10}:AA[A-Za-z0-9_\-]{33})(?![A-Za-z0-9_\-])"),
         severity=Severity.HIGH,
         description="Token de bot de Telegram.",
+        keywords=(':aa',),
     ),
     Rule(
         id="azure-storage-key",
@@ -195,6 +220,7 @@ RULES: list[Rule] = [
         pattern=_r(r"AccountKey=(?P<secret>[A-Za-z0-9+/]{86}==)"),
         severity=Severity.CRITICAL,
         description="Clave de cuenta de Azure Storage en una cadena de conexión.",
+        keywords=('accountkey=',),
     ),
     Rule(
         id="shopify-token",
@@ -202,6 +228,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32})\b"),
         severity=Severity.HIGH,
         description="Token de acceso de Shopify.",
+        keywords=('shpat_', 'shpca_', 'shppa_', 'shpss_'),
     ),
     Rule(
         id="hashicorp-vault-token",
@@ -209,6 +236,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>hvs\.[A-Za-z0-9_\-]{90,})"),
         severity=Severity.CRITICAL,
         description="Token de servicio de HashiCorp Vault.",
+        keywords=('hvs.',),
     ),
     Rule(
         id="digitalocean-token",
@@ -216,6 +244,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>do[opr]_v1_[a-f0-9]{64})\b"),
         severity=Severity.CRITICAL,
         description="Token de API de DigitalOcean.",
+        keywords=('_v1_',),
     ),
     Rule(
         id="mailgun-api-key",
@@ -223,6 +252,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>key-[0-9a-f]{32})\b"),
         severity=Severity.HIGH,
         description="Clave de API de Mailgun.",
+        keywords=('key-',),
     ),
     Rule(
         id="huggingface-token",
@@ -230,6 +260,7 @@ RULES: list[Rule] = [
         pattern=_r(r"\b(?P<secret>hf_[A-Za-z]{34})\b"),
         severity=Severity.HIGH,
         description="Token de acceso de Hugging Face.",
+        keywords=('hf_',),
     ),
     Rule(
         id="dotenv-secret",
@@ -241,6 +272,7 @@ RULES: list[Rule] = [
         severity=Severity.MEDIUM,
         description="Variable de entorno con nombre de secreto y valor literal sin comillas (.env, shell, Dockerfile).",
         min_entropy=3.0,
+        keywords=('password', 'passwd', 'secret', 'token', 'api', 'private', 'access'),
     ),
     Rule(
         id="connection-string",
@@ -252,6 +284,7 @@ RULES: list[Rule] = [
         severity=Severity.HIGH,
         description="URI de conexión con usuario y contraseña embebidos.",
         min_entropy=2.0,
+        keywords=('://',),
     ),
     Rule(
         id="generic-secret-assignment",
@@ -263,6 +296,7 @@ RULES: list[Rule] = [
         severity=Severity.MEDIUM,
         description="Asignación de una cadena literal a una variable con nombre de secreto.",
         min_entropy=3.0,
+        keywords=('pass', 'pwd', 'secret', 'token', 'api', 'access', 'auth', 'private', 'credential'),
     ),
 ]
 

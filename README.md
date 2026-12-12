@@ -23,7 +23,8 @@ Una clave de AWS o un token de GitHub subidos por error a un repositorio pueden 
   - `staged`: cambios preparados, para bloquear el commit antes de que ocurra.
   - `git --range origin/main..HEAD`: solo los commits de una *pull request*.
 - **Configurable por proyecto** (`.keyhound.toml`): reglas propias, *allowlist* de valores, exclusiones y reglas desactivadas.
-- **Salida en texto, JSON y SARIF 2.1.0**, compatible con *GitHub Code Scanning*.
+- **Salida en texto, JSON, SARIF 2.1.0** (compatible con *GitHub Code Scanning*) e **informe HTML** autocontenido.
+- **Rápido**: prefiltrado por palabras clave y escaneo en paralelo con varios procesos. Un repositorio de 48 MB se revisa en 9 s, frente a los 162 s de la primera versión.
 - **Seguro por defecto**: los secretos se **enmascaran** en todos los informes (`ghp_****…Ij0K`) para no volver a filtrarlos en los logs de CI. `--reveal` los muestra si hace falta.
 - **Gestión de falsos positivos**: comentario `keyhound:ignore` en la línea, fichero `.keyhoundignore` y *baselines* para adoptarlo en repositorios con deuda previa.
 - **Listo para CI**: código de salida `1` si hay hallazgos, más una GitHub Action y un hook de [pre-commit](https://pre-commit.com).
@@ -61,12 +62,20 @@ keyhound scan .                          # escanear el directorio actual
 keyhound git . --since 2024-01-01        # historial desde una fecha
 keyhound git . --range origin/main..HEAD # solo los commits de la PR actual
 keyhound scan . -f sarif -o out.sarif    # informe para GitHub Code Scanning
+keyhound git . -f html -o informe.html   # informe HTML interactivo
+keyhound scan . -j 8                     # 8 procesos (por defecto: automático)
 keyhound scan . --min-severity high      # solo hallazgos graves
 keyhound baseline .                      # aceptar los hallazgos actuales...
 keyhound scan . --baseline .keyhound-baseline.json   # ...y avisar solo de los nuevos
 keyhound install-hook .                  # bloquear commits con secretos
 keyhound rules                           # listar las reglas
 ```
+
+### Informe HTML
+
+<p align="center"><img src="docs/report.png" alt="Informe HTML de keyhound" width="900"></p>
+
+Un único fichero, sin dependencias externas y con una Content-Security-Policy estricta. Incluye un resumen por severidad, rankings por tipo de secreto, por fichero y por **autor del commit** (útil para saber a quién formar), y los hallazgos con filtro por severidad. Los secretos siguen enmascarados salvo que uses `--reveal`. Los nombres de fichero y las líneas de código se escapan, porque también son datos no confiables.
 
 ### Configuración por proyecto
 
@@ -146,7 +155,25 @@ keyhound/
 | *Fingerprint* = hash(regla + fichero + secreto) | Identificador estable para deduplicar y para baselines, independiente del número de línea. |
 | Se rechazan los rangos que empiezan por `-` | `--range` se pasa a `git log`: sin esta validación, un valor como `--output=...` sería una **inyección de opciones**. Hay un test para ello. |
 | En `.env`, `#` forma parte del valor salvo que vaya precedido de un espacio | Coincide con cómo lo interpreta *dotenv*: `PASS=ab#cd` es una contraseña y `PASS=abcd # prod` lleva un comentario. |
+| **Palabras clave** por regla (`ghp_`, `AKIA`, `password`…) | Buscar literales con `str.find` es mucho más rápido que ejecutar 28 regex en cada línea. La regex completa solo se evalúa en las líneas candidatas, así que el resultado es idéntico. |
+| **Procesos**, no hilos, para el modo paralelo | La búsqueda con regex usa la CPU y el GIL de Python impide que los hilos la aceleren. Con menos de 500 ficheros se escanea en secuencial, porque arrancar procesos costaría más de lo que ahorra. |
 | Los tests construyen los secretos falsos **por concatenación** | Así el propio repositorio no activa la *push protection* de GitHub ni el escáner. |
+
+## ⚡ Rendimiento
+
+Medido con un repositorio sintético de 4000 ficheros y 48 MB, en un portátil con 8 núcleos y Windows 11:
+
+| Versión | Secuencial | Paralelo (`-j 0`) |
+|---|---|---|
+| 1.1.0 | 162 s | 36 s |
+| **1.2.0** | **15 s** | **9 s** |
+
+Las tres optimizaciones:
+1. Un *profiling* con `cProfile` mostró que casi la mitad del tiempo se iba en `Severity.rank`, que construía un diccionario en cada una de sus 870.000 llamadas.
+2. Cada regla declara **palabras clave**, y la regex completa solo se ejecuta en las líneas que contienen alguna.
+3. Escaneo en **paralelo** con un pool de procesos.
+
+Los hallazgos son idénticos antes y después. Un test compara el escáner optimizado con un escaneo ingenuo línea a línea sobre corpus aleatorios (con finales de línea LF y CRLF), y otro comprueba que toda coincidencia de cada regla contiene alguna de sus palabras clave.
 
 ## 🧪 Tests
 
@@ -154,14 +181,15 @@ keyhound/
 python -m unittest discover -s tests -v
 ```
 
-37 tests: reglas, entropía, falsos positivos, enmascarado, SARIF y tests de integración contra repositorios git reales creados en directorios temporales.
+45 tests: reglas, entropía, falsos positivos, enmascarado, SARIF y tests de integración contra repositorios git reales creados en directorios temporales.
 
 ## 🗺️ Próximos pasos
 
 - [ ] Verificación activa opcional (comprobar contra la API si una clave sigue siendo válida).
 - [x] Reglas personalizadas en un fichero TOML.
 - [x] Escaneo de un rango de commits (pull requests).
-- [ ] Escaneo en paralelo para repositorios grandes.
+- [x] Escaneo en paralelo y prefiltrado por palabras clave.
+- [x] Informe HTML.
 - [ ] Escaneo de imágenes Docker.
 
 ## ⚖️ Uso responsable

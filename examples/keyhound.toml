@@ -24,3 +24,6 @@ name = "ACME Internal Token"
 pattern = '\bacme_(?P<secret>live_[A-Za-z0-9]{32})\b'
 severity = "critical"
 description = "Token de la API interna de ACME."
+# Opcional, pero acelera mucho el escaneo: literales que TODA coincidencia contiene.
+# La regex completa solo se ejecuta en las líneas que contienen alguno.
+keywords = ["acme_live_"]

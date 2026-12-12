@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .git_source import GitError, scan_history, scan_staged
-from .reporters import render_json, render_sarif, render_text
+from .reporters import render_html, render_json, render_sarif, render_text
 from .rules import RULES, Severity
 from .config import ConfigError, load_settings
 from .scanner import Finding, Scanner, deduplicate
@@ -34,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"keyhound {__version__}")
 
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-f", "--format", choices=["text", "json", "sarif"], default="text",
+    common.add_argument("-f", "--format", choices=["text", "json", "sarif", "html"], default="text",
                         help="formato de salida (por defecto: text)")
     common.add_argument("-o", "--output", type=Path, help="escribir el informe en un fichero")
     common.add_argument("--reveal", action="store_true",
@@ -54,6 +54,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("scan", parents=[common], help="escanear un directorio o fichero")
     p.add_argument("path", type=Path, nargs="?", default=Path("."))
+    p.add_argument("-j", "--jobs", type=int, default=0, metavar="N",
+                   help="procesos en paralelo (0 = automático, 1 = secuencial)")
 
     p = sub.add_parser("git", parents=[common], help="escanear todo el historial de un repositorio")
     p.add_argument("path", type=Path, nargs="?", default=Path("."))
@@ -139,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.path.exists():
                 print(f"error: no existe {args.path}", file=sys.stderr)
                 return 2
-            findings = scanner.scan_path(args.path)
+            findings = scanner.scan_path(args.path, jobs=getattr(args, "jobs", 0))
         elif args.command == "git":
             findings = scan_history(scanner, args.path, args.max_commits, args.since, args.rev_range)
         else:  # staged
@@ -161,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         _emit(render_json(findings, args.reveal), args.output)
     elif args.format == "sarif":
         _emit(render_sarif(findings), args.output)
+    elif args.format == "html":
+        _emit(render_html(findings, str(args.path), args.reveal), args.output)
     else:
         _emit(render_text(findings, args.reveal), args.output)
     return 1 if findings else 0
