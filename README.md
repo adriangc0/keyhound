@@ -4,7 +4,7 @@
 
 Una clave de AWS o un token de GitHub subidos por error a un repositorio pueden explotarse en minutos: hay bots que rastrean GitHub continuamente. Y **borrar el secreto en un commit posterior no sirve**, porque sigue en el historial. `keyhound` detecta estas fugas antes (hook pre-commit), durante (CI) y después (auditoría del historial completo).
 
-![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Dependencias](https://img.shields.io/badge/dependencias-0-brightgreen) ![Licencia](https://img.shields.io/badge/licencia-MIT-lightgrey)
+[![CI](https://github.com/adriangc0/keyhound/actions/workflows/ci.yml/badge.svg)](https://github.com/adriangc0/keyhound/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Dependencias](https://img.shields.io/badge/dependencias-0-brightgreen) ![Licencia](https://img.shields.io/badge/licencia-MIT-lightgrey)
 
 ---
 
@@ -98,9 +98,9 @@ jobs:
   keyhound:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install git+https://github.com/adriangc0/keyhound
       - run: keyhound git . --range origin/${{ github.base_ref }}..HEAD
