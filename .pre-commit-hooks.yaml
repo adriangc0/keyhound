@@ -1,0 +1,6 @@
+- id: keyhound
+  name: keyhound (detección de secretos)
+  entry: keyhound staged
+  language: python
+  pass_filenames: false
+  always_run: true

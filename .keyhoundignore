@@ -1,0 +1,3 @@
+# Los tests contienen secretos falsos construidos a propósito.
+tests/
+examples/

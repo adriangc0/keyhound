@@ -1,0 +1,183 @@
+"""Detection rules for hard-coded secrets.
+
+Each rule is a compiled regular expression plus metadata. When a rule defines
+a capture group named ``secret``, only that group is reported (and masked);
+otherwise the whole match is treated as the secret.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Severity(str, Enum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+    @property
+    def rank(self) -> int:
+        return {"critical": 4, "high": 3, "medium": 2, "low": 1}[self.value]
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    name: str
+    pattern: re.Pattern[str]
+    severity: Severity
+    description: str
+    # Minimum Shannon entropy the secret must have to be reported. Used by
+    # generic rules to discard obvious placeholders such as "changeme".
+    min_entropy: float = 0.0
+
+
+def _r(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    return re.compile(pattern, flags)
+
+
+# Words that commonly hold secrets in assignments: password = "...", api_key: "..."
+_SECRET_NAMES = (
+    r"(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
+    r"auth[_-]?key|private[_-]?key|client[_-]?secret|credentials?)"
+)
+
+RULES: list[Rule] = [
+    Rule(
+        id="aws-access-key-id",
+        name="AWS Access Key ID",
+        pattern=_r(r"\b(?P<secret>(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b"),
+        severity=Severity.CRITICAL,
+        description="Identificador de clave de acceso de AWS.",
+    ),
+    Rule(
+        id="aws-secret-access-key",
+        name="AWS Secret Access Key",
+        pattern=_r(
+            r"(?i)aws.{0,20}?(?:secret|private).{0,20}?['\"=:\s]+"
+            r"(?P<secret>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])"
+        ),
+        severity=Severity.CRITICAL,
+        description="Clave secreta de AWS asignada a una variable.",
+        min_entropy=3.5,
+    ),
+    Rule(
+        id="github-token",
+        name="GitHub Token",
+        pattern=_r(r"\b(?P<secret>gh[pousr]_[A-Za-z0-9]{36,255})\b"),
+        severity=Severity.CRITICAL,
+        description="Token personal, OAuth o de aplicación de GitHub.",
+    ),
+    Rule(
+        id="github-fine-grained-pat",
+        name="GitHub Fine-grained PAT",
+        pattern=_r(r"\b(?P<secret>github_pat_[A-Za-z0-9_]{82})\b"),
+        severity=Severity.CRITICAL,
+        description="Token de acceso personal 'fine-grained' de GitHub.",
+    ),
+    Rule(
+        id="gitlab-token",
+        name="GitLab Personal Access Token",
+        pattern=_r(r"\b(?P<secret>glpat-[A-Za-z0-9_\-]{20,})\b"),
+        severity=Severity.CRITICAL,
+        description="Token de acceso personal de GitLab.",
+    ),
+    Rule(
+        id="slack-token",
+        name="Slack Token",
+        pattern=_r(r"\b(?P<secret>xox[abposr]-[A-Za-z0-9-]{10,})\b"),
+        severity=Severity.HIGH,
+        description="Token de bot o de usuario de Slack.",
+    ),
+    Rule(
+        id="slack-webhook",
+        name="Slack Webhook URL",
+        pattern=_r(
+            r"(?P<secret>https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+)"
+        ),
+        severity=Severity.HIGH,
+        description="URL de webhook entrante de Slack.",
+    ),
+    Rule(
+        id="stripe-secret-key",
+        name="Stripe Secret Key",
+        pattern=_r(r"\b(?P<secret>(?:sk|rk)_live_[A-Za-z0-9]{20,})\b"),
+        severity=Severity.CRITICAL,
+        description="Clave secreta de Stripe en modo producción.",
+    ),
+    Rule(
+        id="google-api-key",
+        name="Google API Key",
+        pattern=_r(r"\b(?P<secret>AIza[0-9A-Za-z_\-]{35})(?![0-9A-Za-z_\-])"),
+        severity=Severity.HIGH,
+        description="Clave de API de Google Cloud / Firebase.",
+    ),
+    Rule(
+        id="openai-api-key",
+        name="OpenAI API Key",
+        pattern=_r(r"\b(?P<secret>sk-(?:proj-)?[A-Za-z0-9_\-]{20,}T3BlbkFJ[A-Za-z0-9_\-]{20,})\b"),
+        severity=Severity.CRITICAL,
+        description="Clave de API de OpenAI.",
+    ),
+    Rule(
+        id="anthropic-api-key",
+        name="Anthropic API Key",
+        pattern=_r(r"\b(?P<secret>sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_\-]{80,})"),
+        severity=Severity.CRITICAL,
+        description="Clave de API de Anthropic.",
+    ),
+    Rule(
+        id="private-key",
+        name="Private Key",
+        pattern=_r(
+            r"(?P<secret>-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----)"
+        ),
+        severity=Severity.CRITICAL,
+        description="Cabecera de una clave privada (RSA, EC, OpenSSH, PGP...).",
+    ),
+    Rule(
+        id="jwt",
+        name="JSON Web Token",
+        pattern=_r(
+            r"\b(?P<secret>eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,})\b"
+        ),
+        severity=Severity.MEDIUM,
+        description="JWT; puede contener datos de sesión o credenciales.",
+    ),
+    Rule(
+        id="connection-string",
+        name="Credentials in Connection String",
+        pattern=_r(
+            r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqps?|mssql|ftp|smtp)"
+            r"://[^\s:/@'\"]+:(?P<secret>[^\s@/'\"]{3,})@[^\s'\"]+"
+        ),
+        severity=Severity.HIGH,
+        description="URI de conexión con usuario y contraseña embebidos.",
+        min_entropy=2.0,
+    ),
+    Rule(
+        id="generic-secret-assignment",
+        name="Generic Secret Assignment",
+        pattern=_r(
+            r"(?i)(?:^|[\s,{(\"'])[\w.\-]*" + _SECRET_NAMES + r"[\w.\-]*['\"]?\s*(?::=|=>|=|:)\s*"
+            r"['\"](?P<secret>[^'\"\s]{8,})['\"]"
+        ),
+        severity=Severity.MEDIUM,
+        description="Asignación de una cadena literal a una variable con nombre de secreto.",
+        min_entropy=3.0,
+    ),
+]
+
+# Values that look like secrets but are clearly placeholders or references.
+PLACEHOLDER_RE = re.compile(
+    r"(?i)^(?:x{4,}|\*{4,}|<.*>|\$\{.*\}|\{\{.*\}\}|%\(.*\)s|"
+    r".*(?:example|sample|dummy|placeholder|changeme|your[_-]?|redacted|test|fake).*)$"
+)
+
+
+def is_placeholder(value: str) -> bool:
+    """Return True for values that are obviously not real secrets."""
+    return bool(PLACEHOLDER_RE.match(value))

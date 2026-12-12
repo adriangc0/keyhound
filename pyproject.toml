@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keyhound"
+version = "1.0.0"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Adrián Garrote" }]
+description = "Detecta secretos y credenciales filtradas en código y en el historial de git"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Environment :: Console",
+]
+
+[project.scripts]
+keyhound = "keyhound.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["keyhound*"]
+
+[project.urls]
+Homepage = "https://github.com/adriangc0/keyhound"
+Issues = "https://github.com/adriangc0/keyhound/issues"
