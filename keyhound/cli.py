@@ -14,6 +14,7 @@ from . import __version__
 from .git_source import GitError, scan_history, scan_staged
 from .reporters import render_json, render_sarif, render_text
 from .rules import RULES, Severity
+from .config import ConfigError, load_settings
 from .scanner import Finding, Scanner, deduplicate
 
 HOOK_SCRIPT = """#!/bin/sh
@@ -40,8 +41,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="mostrar los secretos completos (¡cuidado en logs de CI!)")
     common.add_argument("--no-entropy", action="store_true",
                         help="desactivar la detección por entropía")
-    common.add_argument("--min-severity", choices=[s.value for s in Severity], default="low",
-                        help="severidad mínima a reportar")
+    common.add_argument("--min-severity", choices=[s.value for s in Severity],
+                        help="severidad mínima a reportar (por defecto: low)")
+    common.add_argument("-c", "--config", type=Path,
+                        help="fichero de configuración (por defecto: .keyhound.toml en la raíz escaneada)")
     common.add_argument("--baseline", type=Path,
                         help="JSON con hallazgos ya conocidos que se deben ignorar")
     common.add_argument("--exclude", action="append", default=[], metavar="GLOB",
@@ -56,6 +59,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", type=Path, nargs="?", default=Path("."))
     p.add_argument("--max-commits", type=int, help="número máximo de commits a revisar")
     p.add_argument("--since", help="solo commits posteriores a esta fecha (p. ej. 2024-01-01)")
+    p.add_argument("--range", dest="rev_range", metavar="A..B",
+                   help="solo los commits de un rango, p. ej. origin/main..HEAD (ideal para PRs)")
 
     p = sub.add_parser("staged", parents=[common], help="escanear los cambios preparados (pre-commit)")
     p.add_argument("path", type=Path, nargs="?", default=Path("."))
@@ -116,10 +121,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "install-hook":
         return _install_hook(args.path)
 
+    try:
+        settings = load_settings(args.config, args.path)
+    except (ConfigError, OSError) as exc:
+        print(f"error de configuración: {exc}", file=sys.stderr)
+        return 2
     scanner = Scanner(
-        use_entropy=not args.no_entropy,
-        min_severity=Severity(args.min_severity),
-        ignore_globs=args.exclude,
+        rules=settings.rules,
+        use_entropy=settings.entropy and not args.no_entropy,
+        min_severity=Severity(args.min_severity) if args.min_severity else settings.min_severity,
+        ignore_globs=settings.exclude + args.exclude,
+        allow_patterns=settings.allow_patterns,
+        disabled_rules=settings.disable,
     )
     try:
         if args.command in ("scan", "baseline"):
@@ -128,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             findings = scanner.scan_path(args.path)
         elif args.command == "git":
-            findings = scan_history(scanner, args.path, args.max_commits, args.since)
+            findings = scan_history(scanner, args.path, args.max_commits, args.since, args.rev_range)
         else:  # staged
             findings = scan_staged(scanner, args.path)
     except GitError as exc:

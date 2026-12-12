@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -78,8 +79,13 @@ class Scanner:
         use_entropy: bool = True,
         min_severity: Severity = Severity.LOW,
         ignore_globs: Iterable[str] = (),
+        allow_patterns: Iterable[re.Pattern[str]] = (),
+        disabled_rules: Iterable[str] = (),
     ) -> None:
-        self.rules = list(rules) if rules is not None else list(RULES)
+        disabled = set(disabled_rules)
+        self.rules = [r for r in (rules if rules is not None else RULES) if r.id not in disabled]
+        self.allow_patterns = list(allow_patterns)
+        self.entropy_disabled = "high-entropy-string" in disabled
         self.use_entropy = use_entropy
         self.min_severity = min_severity
         self.ignore_globs = list(DEFAULT_EXCLUDED_GLOBS) + list(ignore_globs)
@@ -110,6 +116,9 @@ class Scanner:
                         continue
                 if any(s <= start < e for s, e in covered):
                     continue  # already reported by a more specific rule
+                if self._allowed(secret):
+                    covered.append((start, end))
+                    continue
                 covered.append((start, end))
                 findings.append(
                     Finding(
@@ -125,10 +134,10 @@ class Scanner:
                     )
                 )
 
-        if self.use_entropy and Severity.LOW.rank >= self.min_severity.rank:
+        if self.use_entropy and not self.entropy_disabled and Severity.LOW.rank >= self.min_severity.rank:
             for value, column, entropy in find_high_entropy_strings(line):
                 start = column - 1
-                if any(s <= start < e for s, e in covered) or is_placeholder(value):
+                if any(s <= start < e for s, e in covered) or is_placeholder(value) or self._allowed(value):
                     continue
                 findings.append(
                     Finding(
@@ -144,6 +153,9 @@ class Scanner:
                     )
                 )
         return findings
+
+    def _allowed(self, secret: str) -> bool:
+        return any(p.search(secret) for p in self.allow_patterns)
 
     # ----------------------------------------------------------------- files
     def iter_files(self, root: Path) -> Iterator[Path]:

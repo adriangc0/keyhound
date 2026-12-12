@@ -77,9 +77,12 @@ def scan_diff(scanner: Scanner, diff: str, repo: Path | None = None) -> list[Fin
 
 
 def scan_history(scanner: Scanner, repo: Path, max_commits: int | None = None,
-                 since: str | None = None) -> list[Finding]:
+                 since: str | None = None, rev_range: str | None = None) -> list[Finding]:
+    """Scan every commit (``--all``) or only ``rev_range`` (e.g. ``origin/main..HEAD``)."""
+    if rev_range and rev_range.startswith("-"):
+        raise GitError(f"rango no válido: {rev_range!r}")
     args = [
-        "log", "--all", "-p", "--no-color", "--no-ext-diff", "-U0",
+        "log", rev_range or "--all", "-p", "--no-color", "--no-ext-diff", "-U0",
         f"--format={COMMIT_MARK}%H %an <%ae>",
     ]
     if max_commits:

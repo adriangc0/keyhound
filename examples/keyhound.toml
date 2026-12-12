@@ -1,0 +1,26 @@
+# Copia este fichero como .keyhound.toml en la raíz de tu repositorio.
+# keyhound lo carga automáticamente; también puedes pasarlo con -c.
+
+[scan]
+entropy = true              # detección por entropía de Shannon
+min_severity = "low"        # low | medium | high | critical
+exclude = [                 # globs de ficheros a ignorar (una barra final = carpeta)
+    "docs/*.md",
+    "tests/fixtures/",
+]
+disable = []                # ids de reglas a desactivar, p. ej. ["jwt", "high-entropy-string"]
+
+[allowlist]
+# Expresiones regulares: un secreto que coincida se ignora (claves de ejemplo, valores públicos...)
+values = [
+    '^AKIA[A-Z0-9]{12}EXAMPLE$',      # claves de ejemplo de la documentación de AWS
+]
+
+# Reglas propias, por ejemplo para los tokens de tu empresa.
+# El grupo con nombre "secret" indica qué parte se reporta y se enmascara.
+[[rule]]
+id = "acme-internal-token"
+name = "ACME Internal Token"
+pattern = '\bacme_(?P<secret>live_[A-Za-z0-9]{32})\b'
+severity = "critical"
+description = "Token de la API interna de ACME."
