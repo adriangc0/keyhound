@@ -45,6 +45,9 @@ class Finding:
     commit: str | None = None
     author: str | None = None
     extra: dict = field(default_factory=dict)
+    # Same excerpt as line_content, with EVERY secret found on that line
+    # masked (not only this finding's). Reports use it unless --reveal.
+    line_masked: str = ""
 
     @property
     def masked_secret(self) -> str:
@@ -61,10 +64,16 @@ class Finding:
         data["severity"] = self.severity.value
         data["fingerprint"] = self.fingerprint
         data["entropy"] = round(self.entropy, 2)
+        del data["line_masked"]
         if not reveal:
             data["secret"] = self.masked_secret
-            data["line_content"] = self.line_content.replace(self.secret, self.masked_secret)
+            data["line_content"] = self.safe_line
         return data
+
+    @property
+    def safe_line(self) -> str:
+        """Line excerpt with all secrets masked (fallback for hand-built findings)."""
+        return self.line_masked or self.line_content.replace(self.secret, self.masked_secret)
 
 
 def mask(secret: str) -> str:
@@ -178,7 +187,7 @@ class Scanner:
                         line=lineno,
                         column=start + 1,
                         secret=secret,
-                        line_content=line.strip()[:300],
+                        line_content="",
                         entropy=entropy,
                     )
                 )
@@ -197,10 +206,11 @@ class Scanner:
                         line=lineno,
                         column=column,
                         secret=value,
-                        line_content=line.strip()[:300],
+                        line_content="",
                         entropy=entropy,
                     )
                 )
+        _attach_excerpts(line, findings)
         return findings
 
     def _allowed(self, secret: str) -> bool:
@@ -256,6 +266,44 @@ class Scanner:
         batches = [files[i:i + chunk] for i in range(0, len(files), chunk)]
         with ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(self,)) as pool:
             return [f for batch in pool.map(_scan_batch, batches) for f in batch]
+
+
+EXCERPT_WIDTH = 300
+
+
+def _attach_excerpts(line: str, findings: list[Finding]) -> None:
+    """Give each finding a line excerpt, raw and fully masked.
+
+    Masking is done by position, not by text replacement, so that every
+    secret on the line is hidden (two secrets on one line must not reveal
+    each other). ``mask`` keeps the length, so offsets stay valid. Long lines
+    are cut around the finding so the secret is never split by the cut.
+    """
+    if not findings:
+        return
+    masked = list(line)
+    for f in findings:
+        start = f.column - 1
+        masked[start:start + len(f.secret)] = mask(f.secret)
+    masked_line = "".join(masked)
+    for f in findings:
+        a, b = _window(len(line), f.column - 1, f.column - 1 + len(f.secret))
+        f.line_content = _cut(line, a, b)
+        f.line_masked = _cut(masked_line, a, b)
+
+
+def _window(n: int, start: int, end: int, width: int = EXCERPT_WIDTH) -> tuple[int, int]:
+    if n <= width:
+        return 0, n
+    pad = max(0, (width - (end - start)) // 2)
+    a = max(0, start - pad)
+    b = min(n, max(end + pad, a + width))
+    return a, b
+
+
+def _cut(text: str, a: int, b: int) -> str:
+    piece = text[a:b].strip()
+    return ("…" if a > 0 else "") + piece + ("…" if b < len(text) else "")
 
 
 def _prefilter(rule: Rule) -> re.Pattern[str]:

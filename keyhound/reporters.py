@@ -46,7 +46,7 @@ def render_text(findings: list[Finding], reveal: bool = False, stream=None) -> s
         if f.commit:
             out.append(f"  Commit    : {f.commit[:12]}  ({f.author})")
         out.append(f"  Secreto   : {secret}   (entropía {f.entropy:.2f})")
-        line = f.line_content if reveal else f.line_content.replace(f.secret, f.masked_secret)
+        line = f.line_content if reveal else f.safe_line
         out.append(f"  Línea     : {c(_DIM, line)}")
         out.append("")
 
@@ -159,7 +159,7 @@ def render_html(findings: list[Finding], target: str = ".", reveal: bool = False
     rows = []
     for f in findings:
         secret = f.secret if reveal else f.masked_secret
-        line = f.line_content if reveal else f.line_content.replace(f.secret, f.masked_secret)
+        line = f.line_content if reveal else f.safe_line
         commit = (f"<div class='muted'>commit <code>{e(f.commit[:12])}</code> · {e(f.author or '')}</div>"
                   if f.commit else "")
         rows.append(f"""
