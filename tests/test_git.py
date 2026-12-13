@@ -99,3 +99,44 @@ class DiffParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiffParserRobustnessTests(unittest.TestCase):
+    def test_content_line_starting_with_plus_plus_is_not_a_header(self):
+        diff = ("diff --git a/a.md b/a.md\n--- /dev/null\n+++ b/a.md\n@@ -0,0 +1,3 @@\n"
+                "+intro\n+++ b/fake.txt\n+third\n")
+        got = [(f, n, t) for _, _, f, n, t in iter_added_lines(diff)]
+        self.assertEqual(got, [("a.md", 1, "intro"), ("a.md", 2, "++ b/fake.txt"), ("a.md", 3, "third")])
+
+    def test_quoted_paths_are_decoded(self):
+        from keyhound.git_source import unquote_path
+        self.assertEqual(unquote_path('"b/caf\\303\\251.py"'), "b/café.py")
+        self.assertEqual(unquote_path('"b/a\\tb \\"q\\".py"'), 'b/a\tb "q".py')
+        self.assertEqual(unquote_path("b/plain.py"), "b/plain.py")
+        self.assertEqual(unquote_path('"b/x\\89.py"'), "b/x\\89.py")   # not octal: kept
+
+    def test_binary_files_do_not_inherit_previous_name(self):
+        diff = ("diff --git a/a.py b/a.py\n--- /dev/null\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = 1\n"
+                "diff --git a/img.png b/img.png\nBinary files /dev/null and b/img.png differ\n")
+        self.assertEqual([f for _, _, f, _, _ in iter_added_lines(diff)], ["a.py"])
+
+
+@unittest.skipIf(shutil.which("git") is None, "git no disponible")
+class GitRealRepoRobustnessTests(unittest.TestCase):
+    def test_unicode_path_and_plus_plus_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q")
+            for k, v in {"user.email": "d@example.com", "user.name": "D", "commit.gpgsign": "false"}.items():
+                git(repo, "config", k, v)
+            (repo / "a.md").write_text(f"intro\n++ b/fake.txt\nT={GH_TOKEN}\n", encoding="utf-8")
+            (repo / "configuración.py").write_text(f"T = '{GH_TOKEN}'\n", encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "x")
+            got = sorted((f.file, f.line) for f in scan_history(Scanner(), repo))
+            self.assertEqual(got, [("a.md", 3), ("configuración.py", 1)])
+
+    def test_git_error_is_reported(self):
+        from keyhound.git_source import GitError
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(GitError):
+            scan_history(Scanner(), Path(tmp))   # not a repository

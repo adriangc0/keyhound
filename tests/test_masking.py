@@ -39,9 +39,11 @@ class MaskingTests(unittest.TestCase):
 
     def test_git_diff_lines_are_masked_too(self):
         from keyhound.git_source import scan_diff
-        diff = ("keyhound-commit:: abc Dev <d@x>\n--- a/f\n+++ b/f\n@@ -0,0 +1 @@\n"
+        diff = ("keyhound-commit:: abc Dev <d@x>\ndiff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1 @@\n"
                 f"+A={AWS} B={GH}\n")
-        out = all_reports(scan_diff(Scanner(), diff))
+        findings = scan_diff(Scanner(), diff)
+        self.assertEqual(len(findings), 2)
+        out = all_reports(findings)
         self.assertNotIn(AWS, out)
         self.assertNotIn(GH, out)
 
