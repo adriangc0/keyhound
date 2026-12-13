@@ -126,3 +126,62 @@ class HookEndToEndTests(unittest.TestCase):
             blocked = commit("leak.py", "T = 'ghp_" + "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0FeDcBa98'\n")
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("commit bloqueado", blocked.stdout + blocked.stderr)
+
+
+TOKEN = "ghp_" + "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0FeDcBa98"
+
+
+class BaselinePortabilityTests(unittest.TestCase):
+    """A baseline must work whatever folder or file is scanned afterwards."""
+
+    def make_tree(self, tmp, with_git):
+        root = Path(tmp)
+        (root / "app").mkdir()
+        (root / "app" / "config.py").write_text(f"T = '{TOKEN}'\n", encoding="utf-8")
+        if with_git:
+            git(root, "init", "-q")
+        base = root / "base.json"
+        self.assertEqual(run("baseline", str(root), "-o", str(base))[0], 0)
+        return root, base
+
+    def check_targets(self, root, base):
+        for target in (root, root / "app", root / "app" / "config.py"):
+            with self.subTest(target=target.name):
+                self.assertEqual(run("scan", str(target), "--baseline", str(base))[0], 0)
+
+    def test_outside_a_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_targets(*self.make_tree(tmp, with_git=False))
+
+    @unittest.skipIf(shutil.which("git") is None, "git no disponible")
+    def test_inside_a_repository_paths_are_repo_relative(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base = self.make_tree(tmp, with_git=True)
+            self.check_targets(root, base)
+            code, out, _ = run("scan", str(root / "app"), "-f", "sarif")
+            uri = json.loads(out)["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            self.assertEqual(uri, "app/config.py")
+            git(root, "add", "app")
+            git(root, "-c", "user.email=a@b.c", "-c", "user.name=x", "commit", "-qm", "i")
+            self.assertEqual(run("git", str(root), "--baseline", str(base))[0], 0)
+
+    def test_new_secret_is_still_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base = self.make_tree(tmp, with_git=False)
+            other = "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0UvWxYz12"
+            (root / "app" / "config.py").write_text(f"T = '{TOKEN}'\nU = '{other}'\n", encoding="utf-8")
+            code, out, _ = run("scan", str(root / "app"), "--baseline", str(base), "-f", "json")
+            self.assertEqual(code, 1)
+            self.assertEqual(out.count('"rule_id"'), 1)
+
+    @unittest.skipIf(shutil.which("git") is None, "git no disponible")
+    def test_root_ignore_file_applies_to_subfolders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+            (root / "app" / "fixtures").mkdir(parents=True)
+            (root / "app" / "fixtures" / "fake.py").write_text(f"T = '{TOKEN}'\n", encoding="utf-8")
+            (root / ".keyhoundignore").write_text("app/fixtures/\n", encoding="utf-8")
+            self.assertEqual(run("scan", str(root / "app"))[0], 0)
+            self.assertEqual(run("scan", str(root / "app" / "fixtures" / "fake.py"))[0], 0)

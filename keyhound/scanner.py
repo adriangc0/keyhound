@@ -217,10 +217,15 @@ class Scanner:
         return any(p.search(secret) for p in self.allow_patterns)
 
     # ----------------------------------------------------------------- files
-    def iter_files(self, root: Path) -> Iterator[Path]:
+    def iter_files(self, root: Path, base: Path | None = None) -> Iterator[Path]:
+        """Files under ``root``. ``base`` (the repository root, if any) adds its
+        own ``.keyhoundignore``, matched against paths relative to it."""
         root = root.resolve()
+        base = base.resolve() if base else None
+        base_globs = _read_ignore_file(base / IGNORE_FILE) if base and base != root else []
         if root.is_file():
-            yield root
+            if not (base_globs and _matches_any(root.relative_to(base).as_posix(), base_globs)):
+                yield root
             return
         ignore_globs = self.ignore_globs + _read_ignore_file(root / IGNORE_FILE)
         for dirpath, dirnames, filenames in os.walk(root):
@@ -229,6 +234,8 @@ class Scanner:
                 path = Path(dirpath) / name
                 rel = path.relative_to(root).as_posix()
                 if _matches_any(rel, ignore_globs):
+                    continue
+                if base_globs and _matches_any(path.relative_to(base).as_posix(), base_globs):
                     continue
                 yield path
 
@@ -252,8 +259,12 @@ class Scanner:
         order as a sequential scan.
         """
         root = Path(root)
-        base = root.resolve() if root.is_dir() else root.resolve().parent
-        files = [(f, f.relative_to(base).as_posix()) for f in self.iter_files(root)]
+        # Inside a git repository paths are always relative to its root, as in
+        # "keyhound git" and as GitHub expects in SARIF: a finding has the same
+        # path (and fingerprint) whether the repo, a folder or a file is scanned.
+        repo = find_repo_root(root)
+        base = repo or (root.resolve() if root.is_dir() else root.resolve().parent)
+        files = [(f, f.relative_to(base).as_posix()) for f in self.iter_files(root, repo)]
         if jobs == 0:
             jobs = min(os.cpu_count() or 1, 8) if len(files) >= PARALLEL_MIN_FILES else 1
         if jobs <= 1 or len(files) < 2:
@@ -316,6 +327,17 @@ def _visible(text: str) -> str:
     if not _CONTROL_RE.search(text):
         return text
     return _CONTROL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
+def find_repo_root(path: Path) -> Path | None:
+    """Closest ancestor containing ``.git`` (a directory, or a file in worktrees)."""
+    current = Path(path).resolve()
+    if current.is_file():
+        current = current.parent
+    for candidate in (current, *current.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
 
 
 def _prefilter(rule: Rule) -> re.Pattern[str]:

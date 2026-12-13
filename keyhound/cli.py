@@ -6,6 +6,7 @@ Exit codes: 0 = sin hallazgos, 1 = secretos encontrados, 2 = error.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -85,12 +86,33 @@ class BaselineError(ValueError):
     pass
 
 
-def _load_baseline(path: Path | None) -> set[str]:
+class Baseline:
+    """Known findings. Matched by fingerprint; outside a git repository paths
+    depend on the scanned folder, so a finding also matches an entry whose
+    path ends with its own (or the other way round) for the same secret."""
+
+    def __init__(self, entries: list[dict]):
+        self.fingerprints = {e["fingerprint"] for e in entries}
+        self.files = {e["file"] for e in entries if isinstance(e.get("file"), str)}
+
+    def __contains__(self, finding: Finding) -> bool:
+        if finding.fingerprint in self.fingerprints:
+            return True
+        path = finding.file
+        for known in self.files:
+            if known.endswith("/" + path) or path.endswith("/" + known):
+                raw = f"{finding.rule_id}:{known}:{finding.secret}"
+                if hashlib.sha256(raw.encode()).hexdigest()[:16] in self.fingerprints:
+                    return True
+        return False
+
+
+def _load_baseline(path: Path | None) -> Baseline:
     if not path:
-        return set()
+        return Baseline([])
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {f["fingerprint"] for f in data["findings"]}
+        return Baseline(data["findings"])
     except OSError as exc:
         raise BaselineError(f"no se puede leer {path}: {exc.strerror}") from exc
     except (ValueError, KeyError, TypeError) as exc:
@@ -185,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         _emit(render_json(findings), args.output or Path(".keyhound-baseline.json"))
         return 0
 
-    findings: list[Finding] = [f for f in findings if f.fingerprint not in known]
+    findings: list[Finding] = [f for f in findings if f not in known]
 
     if args.format == "json":
         _emit(render_json(findings, args.reveal), args.output)
