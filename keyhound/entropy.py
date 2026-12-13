@@ -56,12 +56,34 @@ def _looks_like_identifier(value: str) -> bool:
     return classes < 2
 
 
+# Subresource Integrity values (package-lock.json, yarn.lock, <script integrity>)
+SRI_RE = re.compile(r"sha(?:1|256|384|512)-", re.IGNORECASE)
+# Lengths of MD5, SHA-1, SHA-256 and SHA-512 hex digests.
+DIGEST_HEX_LENGTHS = {32, 40, 64, 128}
+# Words that say a hex value is a public hash, not a credential.
+HASH_CONTEXT_RE = re.compile(
+    r"sha\d*|md5|hash|digest|checksum|commit|revision|\brev\b|etag|integrity|fingerprint|\boid\b",
+    re.IGNORECASE)
+# ...unless the line also names it as a secret.
+SECRET_CONTEXT_RE = re.compile(r"secret|passw|token|api[_-]?key|private|credential|auth", re.IGNORECASE)
+
+
+def _is_public_hash(value: str, line: str, start: int) -> bool:
+    """Commit ids, file checksums and SRI hashes are random-looking but public."""
+    if SRI_RE.match(value):
+        return True
+    if len(value) in DIGEST_HEX_LENGTHS and set(value) <= HEX_CHARS:
+        before = line[:start]
+        return bool(HASH_CONTEXT_RE.search(before)) and not SECRET_CONTEXT_RE.search(before)
+    return False
+
+
 def find_high_entropy_strings(line: str) -> list[tuple[str, int, float]]:
     """Return ``(value, column, entropy)`` for suspicious literals in ``line``."""
     results: list[tuple[str, int, float]] = []
     for match in CANDIDATE_RE.finditer(line):
         value = match.group("value")
-        if _looks_like_identifier(value):
+        if _looks_like_identifier(value) or _is_public_hash(value, line, match.start("value")):
             continue
         entropy = shannon_entropy(value)
         is_hex = set(value) <= HEX_CHARS

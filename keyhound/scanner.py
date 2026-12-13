@@ -302,8 +302,20 @@ def _window(n: int, start: int, end: int, width: int = EXCERPT_WIDTH) -> tuple[i
 
 
 def _cut(text: str, a: int, b: int) -> str:
-    piece = text[a:b].strip()
+    piece = _visible(text[a:b].strip())
     return ("…" if a > 0 else "") + piece + ("…" if b < len(text) else "")
+
+
+# Control characters from a scanned file must never reach the terminal: a
+# malicious repository could otherwise retitle it or hide report lines with
+# ANSI escape sequences. They are shown as visible "\x1b" text.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
+
+def _visible(text: str) -> str:
+    if not _CONTROL_RE.search(text):
+        return text
+    return _CONTROL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
 def _prefilter(rule: Rule) -> re.Pattern[str]:

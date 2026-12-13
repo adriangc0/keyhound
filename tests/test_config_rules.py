@@ -153,3 +153,38 @@ class RangeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigTypeValidationTests(unittest.TestCase):
+    def test_wrong_types_are_rejected(self):
+        from keyhound.config import ConfigError, parse_settings
+        for bad in ({"scan": {"exclude": "tests/"}},
+                    {"scan": {"disable": "jwt"}},
+                    {"scan": {"entropy": "false"}},
+                    {"scan": "x"},
+                    {"allowlist": {"values": "^AKIA"}},
+                    {"rule": {"id": "x", "name": "x", "pattern": "x"}},
+                    {"rule": [{"id": "x", "name": "x", "pattern": "x", "min_entropy": "high"}]},
+                    {"rule": [{"id": "x", "name": "x", "pattern": "x", "keywords": "acme"}]}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                parse_settings(bad)
+
+    def test_valid_config_still_loads(self):
+        from keyhound.config import parse_settings
+        s = parse_settings({"scan": {"entropy": False, "exclude": ["tests/"]},
+                            "rule": [{"id": "acme", "name": "A", "pattern": "acme_[0-9]{4}",
+                                      "min_entropy": 2, "keywords": ["ACME_"]}]})
+        self.assertFalse(s.entropy)
+        self.assertEqual(s.exclude, ["tests/*"])
+        self.assertEqual(s.custom_rules[0].keywords, ("acme_",))
+
+
+class SarifUriTests(unittest.TestCase):
+    def test_paths_are_valid_uri_references(self):
+        import json
+        from keyhound.reporters import render_sarif
+        from keyhound.scanner import Finding
+        from keyhound.rules import Severity
+        f = Finding("github-token", "GitHub", Severity.HIGH, "mi carpeta/config #1%.py", 1, 1, "x" * 20, "", 4.0)
+        uri = json.loads(render_sarif([f]))["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        self.assertEqual(uri, "mi%20carpeta/config%20%231%25.py")

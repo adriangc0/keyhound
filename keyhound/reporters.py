@@ -7,6 +7,7 @@ import os
 import sys
 from collections import Counter
 from typing import Iterable
+from urllib.parse import quote
 
 from . import __version__
 from .rules import RULES, Severity
@@ -99,7 +100,9 @@ def render_sarif(findings: Iterable[Finding]) -> str:
             "partialFingerprints": {"keyhound/v1": f.fingerprint},
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": f.file},
+                    # Relative URI reference (RFC 3986): spaces, "#", "%"... must be
+                    # percent-encoded or GitHub cannot locate the file.
+                    "artifactLocation": {"uri": quote(f.file.replace("\\", "/"), safe="/")},
                     "region": {"startLine": f.line, "startColumn": f.column},
                 }
             }],

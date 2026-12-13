@@ -2,6 +2,17 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
+## [1.2.2] - 2026-12-13
+Segunda ronda de revisión del código.
+
+### Seguridad
+- **Inyección de secuencias de terminal.** Un repositorio malicioso podía incluir caracteres de control en una línea con un secreto para manipular el terminal de quien lo escanea (cambiar el título, borrar la pantalla, ocultar líneas del informe). Ahora se muestran como texto visible (`\x1b`).
+
+### Corregido
+- Falsos positivos de entropía con hashes públicos: identificadores de commit, checksums MD5/SHA y hashes SRI (`sha512-...`) de `package-lock.json` y `<script integrity>`. Un valor hexadecimal nombrado como secreto (`api_key`, `token`...) se sigue detectando.
+- Las rutas del informe SARIF no estaban codificadas como URI. Con espacios o `#` en el nombre, GitHub Code Scanning no encontraba el fichero.
+- `.keyhound.toml` no validaba los tipos. `exclude = "tests/"` (texto en vez de lista) se aceptaba y no excluía nada, y `entropy = "false"` (entre comillas) dejaba la entropía activada. Ahora cada error de tipo da un mensaje que explica cómo escribirlo.
+
 ## [1.2.1] - 2026-12-13
 Versión de corrección de errores, fruto de una revisión del código.
 
