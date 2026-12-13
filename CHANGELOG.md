@@ -2,6 +2,24 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
+## [1.2.1] - 2026-12-13
+Versión de corrección de errores, fruto de una revisión del código.
+
+### Seguridad
+- **Los informes podían revelar secretos.** Con dos secretos en la misma línea, cada hallazgo solo enmascaraba el suyo y la línea mostraba el otro en claro. En líneas de más de 300 caracteres se recortaba antes de enmascarar y podían quedar fragmentos visibles. Ahora se enmascara por posición todo secreto de la línea, y el extracto se centra en el hallazgo.
+
+### Corregido
+- Una línea añadida cuyo contenido empieza por `++ ` se confundía con la cabecera de otro fichero en el parser de diffs, y los hallazgos posteriores se atribuían al fichero equivocado.
+- Las rutas con caracteres no ASCII aparecían escapadas por git (`"caf\303\251.py"`) y no se les aplicaba `.keyhoundignore`.
+- Un `--baseline` inexistente o corrupto terminaba con una traza de Python. Ahora da un error claro con código 2, y se comprueba antes de escanear.
+- `install-hook` no funcionaba en *worktrees* ni submódulos y no respetaba `core.hooksPath`.
+- El hook llamaba a `python`, que no existe en muchos Linux y macOS. Ahora usa el intérprete en el que está instalado keyhound.
+
+### Mejorado
+- El historial de git se procesa en streaming, sin cargar `git log -p` entero en memoria.
+- `keyhound rules` también lista las reglas propias e indica cuáles están desactivadas.
+- Tests nuevos, incluido uno de extremo a extremo que comprueba que el hook bloquea un `git commit` real.
+
 ## [1.2.0] - 2026-12-12
 ### Añadido
 - Informe HTML autocontenido (`-f html`) con rankings por regla, fichero y autor, y filtro por severidad.

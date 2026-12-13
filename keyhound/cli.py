@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .git_source import GitError, scan_history, scan_staged
+from .git_source import GitError, _git, scan_history, scan_staged
 from .reporters import render_html, render_json, render_sarif, render_text
 from .rules import RULES, Severity
 from .config import ConfigError, load_settings
@@ -19,10 +19,11 @@ from .scanner import Finding, Scanner, deduplicate
 
 HOOK_SCRIPT = """#!/bin/sh
 # Instalado por keyhound: bloquea commits que contienen secretos.
-python -m keyhound staged || {
+# Usa el mismo intérprete en el que está instalado keyhound.
+"{python}" -m keyhound staged || {{
   echo "keyhound: commit bloqueado. Elimina el secreto o añade 'keyhound:ignore' en la línea si es un falso positivo."
   exit 1
-}
+}}
 """
 
 
@@ -74,15 +75,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("install-hook", help="instalar keyhound como hook pre-commit de git")
     p.add_argument("path", type=Path, nargs="?", default=Path("."))
 
-    sub.add_parser("rules", help="listar las reglas de detección")
+    p = sub.add_parser("rules", help="listar las reglas de detección (incluidas las propias)")
+    p.add_argument("path", type=Path, nargs="?", default=Path("."))
+    p.add_argument("-c", "--config", type=Path, help="fichero de configuración")
     return parser
+
+
+class BaselineError(ValueError):
+    pass
 
 
 def _load_baseline(path: Path | None) -> set[str]:
     if not path:
         return set()
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return {f["fingerprint"] for f in data.get("findings", [])}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {f["fingerprint"] for f in data["findings"]}
+    except OSError as exc:
+        raise BaselineError(f"no se puede leer {path}: {exc.strerror}") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise BaselineError(f"{path} no es un baseline de keyhound válido") from exc
 
 
 def _emit(text: str, output: Path | None) -> None:
@@ -94,15 +106,23 @@ def _emit(text: str, output: Path | None) -> None:
 
 
 def _install_hook(repo: Path) -> int:
-    hooks = repo / ".git" / "hooks"
-    if not hooks.is_dir():
-        print(f"error: {repo} no es la raíz de un repositorio git", file=sys.stderr)
+    # Ask git where hooks live: handles worktrees and submodules (where .git
+    # is a file) and a custom core.hooksPath.
+    try:
+        hooks_dir = _git(repo, "rev-parse", "--git-path", "hooks").strip()
+    except GitError:
+        print(f"error: {repo} no es un repositorio git", file=sys.stderr)
         return 2
+    hooks = Path(hooks_dir)
+    if not hooks.is_absolute():
+        hooks = repo / hooks
+    hooks.mkdir(parents=True, exist_ok=True)
     hook = hooks / "pre-commit"
     if hook.exists() and "keyhound" not in hook.read_text(encoding="utf-8", errors="ignore"):
         print(f"error: ya existe {hook}; añade 'python -m keyhound staged' a mano.", file=sys.stderr)
         return 2
-    hook.write_text(HOOK_SCRIPT, encoding="utf-8", newline="\n")
+    hook.write_text(HOOK_SCRIPT.format(python=Path(sys.executable).as_posix()),
+                    encoding="utf-8", newline="\n")
     hook.chmod(0o755)
     print(f"Hook instalado en {hook}")
     return 0
@@ -115,19 +135,28 @@ def main(argv: list[str] | None = None) -> int:
 
     args = _build_parser().parse_args(argv)
 
-    if args.command == "rules":
-        for r in RULES:
-            print(f"{r.severity.value:<9} {r.id:<28} {r.description}")
-        print(f"{'low':<9} {'high-entropy-string':<28} Cadena con entropía de Shannon muy alta.")
-        return 0
     if args.command == "install-hook":
         return _install_hook(args.path)
 
     try:
-        settings = load_settings(args.config, args.path)
+        settings = load_settings(getattr(args, "config", None), getattr(args, "path", Path(".")))
+        known = _load_baseline(getattr(args, "baseline", None))   # fail fast, before scanning
     except (ConfigError, OSError) as exc:
         print(f"error de configuración: {exc}", file=sys.stderr)
         return 2
+    except BaselineError as exc:
+        print(f"error de baseline: {exc}", file=sys.stderr)
+        return 2
+
+    if args.command == "rules":
+        disabled = set(settings.disable)
+        for r in settings.rules:
+            origin = "  (propia)" if r in settings.custom_rules else ""
+            state = "  [desactivada]" if r.id in disabled else ""
+            print(f"{r.severity.value:<9} {r.id:<28} {r.description}{origin}{state}")
+        state = "  [desactivada]" if not settings.entropy or "high-entropy-string" in disabled else ""
+        print(f"{'low':<9} {'high-entropy-string':<28} Cadena con entropía de Shannon muy alta.{state}")
+        return 0
     scanner = Scanner(
         rules=settings.rules,
         use_entropy=settings.entropy and not args.no_entropy,
@@ -156,7 +185,6 @@ def main(argv: list[str] | None = None) -> int:
         _emit(render_json(findings), args.output or Path(".keyhound-baseline.json"))
         return 0
 
-    known = _load_baseline(args.baseline)
     findings: list[Finding] = [f for f in findings if f.fingerprint not in known]
 
     if args.format == "json":
