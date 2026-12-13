@@ -181,7 +181,7 @@ Los hallazgos son idénticos antes y después. Un test compara el escáner optim
 python -m unittest discover -s tests -v
 ```
 
-69 tests: reglas, entropía, falsos positivos, enmascarado, SARIF y tests de integración contra repositorios git reales creados en directorios temporales.
+73 tests: reglas, entropía, falsos positivos, enmascarado, SARIF y tests de integración contra repositorios git reales creados en directorios temporales.
 
 ## 🗺️ Próximos pasos
 

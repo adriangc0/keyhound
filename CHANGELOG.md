@@ -2,6 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
+## [1.2.3] - 2026-12-13
+
+### Corregido
+- **Los baselines dependían de la carpeta escaneada.** Uno creado en la raíz no servía al escanear una subcarpeta o un fichero, y todos los hallazgos aparecían como nuevos. Ahora, dentro de un repositorio, las rutas son siempre relativas a su raíz (como en `keyhound git`). Fuera de un repositorio, el baseline también coincide por sufijo de ruta.
+- En SARIF, escanear una subcarpeta generaba rutas que GitHub no podía ubicar en el repositorio.
+- El `.keyhoundignore` de la raíz del repositorio no se aplicaba al escanear una subcarpeta.
+
 ## [1.2.2] - 2026-12-13
 Segunda ronda de revisión del código.
 
